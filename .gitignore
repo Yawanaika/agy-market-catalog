@@ -1,0 +1,7 @@
+node_modules/
+.DS_Store
+site-dist/
+readmes-snapshot.json
+updates-snapshot.json
+data/readmes-snapshot.json
+data/updates-snapshot.json

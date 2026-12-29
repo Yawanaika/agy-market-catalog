@@ -1,0 +1,20 @@
+{
+  "name": "agy-market-catalog",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Daily synced community plugin catalog for AGY Market (Google Antigravity)",
+  "type": "module",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "Yawanaika",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Yawanaika/agy-market-catalog.git"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "sync": "node scripts/sync-github-plugins.mjs --out plugins.json",
+    "validate": "node scripts/validate-catalog.mjs --file plugins.json"
+  }
+}

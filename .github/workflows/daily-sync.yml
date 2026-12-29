@@ -1,0 +1,127 @@
+name: Daily GitHub Plugin Sync
+
+on:
+  # Daily automated discovery & refresh of Antigravity plugins on GitHub (03:15 UTC / 11:15 CST)
+  schedule:
+    - cron: '15 3 * * *'
+  workflow_dispatch:
+    inputs:
+      commit_snapshot:
+        description: Commit updated plugins.json back to main when entries change
+        type: boolean
+        default: true
+      max_repos:
+        description: Maximum candidate repositories to inspect
+        type: number
+        default: 1500
+  push:
+    branches: [main]
+    paths:
+      - 'data/curated-plugins.json'
+      - 'data/curated-seeds.json'
+      - 'scripts/**'
+      - '.github/workflows/daily-sync.yml'
+
+concurrency:
+  group: daily-catalog-sync
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Sync Antigravity plugins from GitHub & npm
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node scripts/sync-github-plugins.mjs \
+            --out plugins.json \
+            --max-repos ${{ inputs.max_repos || 1500 }}
+
+      - name: Validate synced catalog
+        run: node scripts/validate-catalog.mjs --file plugins.json
+
+      - name: Commit plugins.json if catalog data changed
+        id: commit
+        if: ${{ github.event_name != 'pull_request' && (inputs.commit_snapshot == '' || inputs.commit_snapshot == true) }}
+        run: |
+          CHANGED=$(node -e '
+            const fs = require("node:fs");
+            const { execSync } = require("node:child_process");
+            let prev = null;
+            try {
+              prev = JSON.parse(execSync("git show HEAD:plugins.json", { encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] }));
+            } catch {}
+            const next = JSON.parse(fs.readFileSync("plugins.json", "utf8"));
+            const norm = (d) => d ? JSON.stringify({ categories: d.categories, plugins: d.plugins }) : "";
+            process.stdout.write(norm(prev) === norm(next) ? "false" : "true");
+          ')
+          echo "Catalog data changed: $CHANGED"
+          echo "changed=${CHANGED}" >> "$GITHUB_OUTPUT"
+          if [ "$CHANGED" = "true" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add plugins.json
+            COUNT=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync("plugins.json","utf8")).count)')
+            git commit -m "chore(catalog): daily GitHub plugin sync (${COUNT} plugins) [skip ci]"
+            git push
+          fi
+
+      - name: Purge jsDelivr CDN cache
+        if: ${{ steps.commit.outputs.changed == 'true' }}
+        run: |
+          curl -fsSL "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/plugins.json" || true
+
+      - name: Prepare GitHub Pages static catalog bundle
+        run: |
+          mkdir -p site-dist
+          cp plugins.json site-dist/plugins.json
+          cp plugins.json site-dist/index.json
+          cat <<'HTML' > site-dist/index.html
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>AGY Market Catalog</title>
+          </head>
+          <body style="font-family:system-ui,sans-serif;max-width:680px;margin:48px auto;padding:0 16px;line-height:1.6">
+            <h1>AGY Market Catalog</h1>
+            <p>Daily synced community plugin catalog for <a href="https://github.com/Yawanaika/agy-market">AGY Market</a>.</p>
+            <ul>
+              <li><a href="./plugins.json">plugins.json</a> (<code>agy-market/catalog/v1</code>)</li>
+              <li><a href="https://yawanaika.github.io/agy-market/">Browse AGY Market Web Storefront</a></li>
+            </ul>
+          </body>
+          </html>
+          HTML
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site-dist
+
+  deploy-pages:
+    needs: sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
